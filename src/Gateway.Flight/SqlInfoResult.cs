@@ -1,16 +1,117 @@
 using Apache.Arrow;
+using System.Reflection;
 using Apache.Arrow.Types;
 
 namespace Gateway.Flight;
 
 /// <summary>
-/// Flight SQL の CommandGetSqlInfo 応答(最小実装)。JDBC ドライバーは接続時に
-/// GetSqlInfo を呼び、エラーだと接続が中断するため、仕様どおりのスキーマで 0 行を返す。
-/// 完全な SqlInfo 応答は Phase 1 後続(F-13)。
+/// Flight SQL の CommandGetSqlInfo 応答(最小限の値)。JDBC ドライバーは接続時に
+/// GetSqlInfo を呼び、エラーだと接続が中断する。値が無いと DatabaseMetaData の
+/// supportsBatchUpdates などが偽になり、DBeaver が 1 行ずつ更新するため、
+/// サーバー名・版数と、バッチ更新・DDL などの真偽を返す。番号は apache/arrow の format/FlightSql.proto の SqlInfo。
 /// </summary>
 public static class SqlInfoResult
 {
     public static Schema Schema { get; } = BuildSchema();
+
+    // SqlInfo の番号(format/FlightSql.proto)
+    public const uint ServerName = 0;            // utf8
+    public const uint ServerVersion = 1;         // utf8
+    public const uint ServerArrowVersion = 2;    // utf8
+    public const uint ServerReadOnly = 3;        // bool
+    public const uint ServerSql = 4;             // bool
+    public const uint ServerSubstrait = 5;       // bool
+    public const uint DdlCatalog = 500;          // bool
+    public const uint DdlSchema = 501;           // bool
+    public const uint DdlTable = 502;            // bool
+    public const uint AllTablesAreSelectable = 506; // bool
+    public const uint TransactionsSupported = 563;  // bool
+    public const uint BatchUpdatesSupported = 572;  // bool
+    public const uint SavepointsSupported = 573;    // bool
+
+    // union の子の番号(BuildSchema の順)
+    private const sbyte StringChild = 0;
+    private const sbyte BoolChild = 1;
+
+    /// <summary>このサーバーが返す値(番号 → 文字列か真偽)。</summary>
+    public static IReadOnlyDictionary<uint, object> Values { get; } = BuildValues();
+
+    private static IReadOnlyDictionary<uint, object> BuildValues()
+    {
+        var asm = typeof(SqlInfoResult).Assembly;
+        var version = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+                      ?? asm.GetName().Version?.ToString() ?? "0.0.0";
+        var plus = version.IndexOf('+');
+        if (plus >= 0) version = version[..plus]; // ビルドのメタデータ(+コミット)は外す
+        var arrow = typeof(RecordBatch).Assembly.GetName().Version?.ToString() ?? "";
+        return new SortedDictionary<uint, object>
+        {
+            [ServerName] = "DataverseGW",
+            [ServerVersion] = version,
+            [ServerArrowVersion] = arrow,
+            [ServerReadOnly] = false,
+            [ServerSql] = true,
+            [ServerSubstrait] = false,
+            [DdlCatalog] = false,
+            [DdlSchema] = false,
+            [DdlTable] = true,           // CREATE TABLE / ALTER TABLE ADD(DdlExecutor)
+            [AllTablesAreSelectable] = true,
+            [TransactionsSupported] = false,
+            [BatchUpdatesSupported] = true, // 準備文の DoPut に複数行をまとめて受ける
+            [SavepointsSupported] = false,
+        };
+    }
+
+    /// <summary>
+    /// 求められた番号の値を返す。<paramref name="requested"/> が空なら、持っている値をすべて返す
+    /// (仕様: info を省略したら全件)。知らない番号は返さない。
+    /// </summary>
+    public static RecordBatch Build(IEnumerable<uint>? requested)
+    {
+        var ids = requested?.ToList() is { Count: > 0 } list
+            ? list.Distinct().Where(Values.ContainsKey).ToList()
+            : Values.Keys.ToList();
+
+        var infoName = new UInt32Array.Builder();
+        var typeIds = new ArrowBuffer.Builder<sbyte>();
+        var offsets = new ArrowBuffer.Builder<int>();
+        var strings = new StringArray.Builder();
+        var bools = new BooleanArray.Builder();
+        foreach (var id in ids)
+        {
+            infoName.Append(id);
+            switch (Values[id])
+            {
+                case string str:
+                    typeIds.Append(StringChild);
+                    offsets.Append(strings.Length);
+                    strings.Append(str);
+                    break;
+                case bool b:
+                    typeIds.Append(BoolChild);
+                    offsets.Append(bools.Length);
+                    bools.Append(b);
+                    break;
+                default:
+                    throw new NotSupportedException($"SqlInfo {id}: 値の型 {Values[id].GetType().Name} は未対応");
+            }
+        }
+
+        var valueField = (Field)Schema.GetFieldByName("value");
+        var unionType = (UnionType)valueField.DataType;
+        var children = unionType.Fields.Select((f, i) => i switch
+        {
+            StringChild => (IArrowArray)strings.Build(),
+            BoolChild => bools.Build(),
+            _ => BuildEmpty(f),
+        }).ToArray();
+        var unionData = new ArrayData(
+            unionType, length: ids.Count, nullCount: 0, offset: 0,
+            buffers: new[] { typeIds.Build(), offsets.Build() },
+            children: children.Select(c => c.Data).ToArray());
+        var valueArray = new DenseUnionArray(unionData);
+        return new RecordBatch(Schema, new IArrowArray[] { infoName.Build(), valueArray }, ids.Count);
+    }
 
     private static Schema BuildSchema()
     {

@@ -16,6 +16,7 @@
 ### 修正（Fixed）
 - **JDBC から DDL・パラメータの無い更新・`gateway_progress` が通らない**: Flight SQL の JDBC ドライバー（DBeaver など）は `Statement.execute` も準備文で送るが、準備文の更新の経路は INSERT/UPSERT・DELETE・TRUNCATE などしか扱わず、`CREATE TABLE` などが `only parameterized INSERT/UPSERT is supported for batch execution` で失敗していた。準備文の経路でも DDL を扱い、INSERT/UPSERT 以外はパラメータが無いときにアドホックの更新として実行する。`SELECT ... FROM gateway_progress` は、準備文の作成時に結果のスキーマを返す（空だとドライバーが更新文とみなしていた）。
 - **DDL の型の引数（`decimal(10,2)` など）を受け付ける**: `CREATE TABLE` / `ALTER TABLE ADD` で、`decimal(p,s)`・`numeric(p,s)`・`money(p,s)`・`float(p,s)` が「未対応の型」になっていたのを直した。小数の桁（s）を Dataverse の Precision に、`nvarchar(n)` の長さを MaxLength に反映する（従来は常に 200。`max` は 4000）。`CREATE TABLE` は、テーブルを作る前に全列の型を検証し、未対応・範囲外の型があれば何も作らずに失敗する（従来は、その列より前のテーブルと列が残った）。
+- **DBeaver のデータ転送が 1 行ずつになる（推測の原因への対処）**: GetSqlInfo が 0 行だったため、JDBC ドライバーの `supportsBatchUpdates()` などが偽になり、DBeaver が 1 行ずつ更新していた（`gateway_progress` に rows_done=1 のジョブが行の数だけ並ぶ）と見て、サーバー名・版数と、`SQL_BATCH_UPDATES_SUPPORTED`・`SQL_DDL_TABLE` などの最小限の値を返すようにした。効果は DBeaver での実地の確認が要る。
 
 ## [1.1.0] - 2026-07-28
 
