@@ -12,6 +12,9 @@
 - **リリースの CI 化**: タグ `v<版数>` の push で GitHub Actions（`.github/workflows/release.yml`）が Windows（ZIP / MSI）・macOS（osx-arm64 / osx-x64 の tar.gz。macOS ランナーでビルド）・Linux（linux-x64 の tar.gz / .deb）を作り、各 `.sha256` とともに GitHub リリースに添付する。タグと `src/Directory.Build.props` の版数が一致しなければ失敗する。リリースノートは本ファイルの該当版の節。手順は [doc/リリース手順-CI.md](doc/リリース手順-CI.md)。
 - **Linux 版の配布物**: `dist/publish-linux.sh`（自己完結 single-file）と `dist/package-deb.sh`（.deb。`/opt/dataverse-gw` に配置し、コマンド `dataverse-gw` を用意）。
 
+### 修正（Fixed）
+- **DDL の型の引数（`decimal(10,2)` など）を受け付ける**: `CREATE TABLE` / `ALTER TABLE ADD` で、`decimal(p,s)`・`numeric(p,s)`・`money(p,s)`・`float(p,s)` が「未対応の型」になっていたのを直した。小数の桁（s）を Dataverse の Precision に、`nvarchar(n)` の長さを MaxLength に反映する（従来は常に 200。`max` は 4000）。`CREATE TABLE` は、テーブルを作る前に全列の型を検証し、未対応・範囲外の型があれば何も作らずに失敗する（従来は、その列より前のテーブルと列が残った）。
+
 ## [1.1.0] - 2026-07-28
 
 2026-07-24 のセキュリティレビューの高深刻度指摘 H-1〜H-3 および中/低深刻度 M-1〜M-5・L-1〜L-3（全指摘）を是正。機能面の後方互換は維持（設定の追加のみ）。**SemVer: セキュリティ強化に伴う後方互換の変更のため MINOR bump（1.0.0 → 1.1.0）。**

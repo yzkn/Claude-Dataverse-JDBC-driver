@@ -133,6 +133,11 @@ public sealed class DdlExecutor
         if (!IsStringType(primary.SqlType))
             throw new InvalidOperationException($"DDL: 主名属性 '{primary.Name}' は文字列型である必要があります。");
 
+        // テーブルを作る前に全列の型を検証する(途中の列で失敗して、テーブルと前の列だけが残るのを防ぐ)
+        var others = cmd.Columns.Where(c => !c.Name.Equals(primary.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+        var attributes = others.Select(CreateAttributeMetadata).ToList();
+        var primaryLength = StringLength(ParseType(primary.SqlType), primary.Name);
+
         var entity = new EntityMetadata
         {
             SchemaName = cmd.Table,
@@ -143,7 +148,7 @@ public sealed class DdlExecutor
         var primaryAttr = new StringAttributeMetadata
         {
             SchemaName = primary.Name,
-            MaxLength = 200,
+            MaxLength = primaryLength,
             FormatName = StringFormatName.Text,
             RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None),
             DisplayName = Label(primary.Name),
@@ -153,9 +158,10 @@ public sealed class DdlExecutor
 
         // 主名以外の列を属性として追加
         var added = 1;
-        foreach (var c in cmd.Columns.Where(c => !c.Name.Equals(primary.Name, StringComparison.OrdinalIgnoreCase)))
+        foreach (var a in attributes)
         {
-            _connection.Client.Execute(new CreateAttributeRequest { EntityName = cmd.Table.ToLowerInvariant(), Attribute = BuildAttribute(c) });
+            ApplyLabels(a);
+            _connection.Client.Execute(new CreateAttributeRequest { EntityName = cmd.Table.ToLowerInvariant(), Attribute = a });
             added++;
         }
         return added;
@@ -169,37 +175,100 @@ public sealed class DdlExecutor
         return 1;
     }
 
-    /// <summary>SQL 型 → Dataverse 属性メタデータ。安全な基本型のみ。</summary>
+    /// <summary>SQL 型 → Dataverse 属性メタデータ(表示名つき)。</summary>
     private AttributeMetadata BuildAttribute(ColumnDef c)
     {
-        var t = c.SqlType;
-        AttributeMetadata a = t switch
+        var a = CreateAttributeMetadata(c);
+        ApplyLabels(a);
+        return a;
+    }
+
+    /// <summary>組織の基本言語で表示名(と Boolean の選択肢のラベル)を付ける。</summary>
+    private void ApplyLabels(AttributeMetadata a)
+    {
+        a.DisplayName = Label(a.SchemaName);
+        if (a is BooleanAttributeMetadata b && b.OptionSet is { } os)
         {
-            _ when IsStringType(t) => new StringAttributeMetadata { MaxLength = 200, FormatName = StringFormatName.Text },
+            os.TrueOption.Label = Label("Yes");
+            os.FalseOption.Label = Label("No");
+        }
+    }
+
+    /// <summary>
+    /// SQL 型 → Dataverse 属性メタデータ(表示名なし)。安全な基本型のみ。型の引数を反映する:
+    /// nvarchar(n) → MaxLength = n(既定 200、max → 4000)、decimal(p,s)/money(p,s)/float(p,s) → Precision = s(小数の桁)。
+    /// 未対応の型・範囲外の引数は例外(実行前の検証に使う)。
+    /// </summary>
+    public static AttributeMetadata CreateAttributeMetadata(ColumnDef c)
+    {
+        var t = ParseType(c.SqlType);
+        AttributeMetadata a = t.Name switch
+        {
+            _ when IsStringType(t.Name) => new StringAttributeMetadata { MaxLength = StringLength(t, c.Name), FormatName = StringFormatName.Text },
             "int" or "integer" => new IntegerAttributeMetadata(),
             "bigint" => new BigIntAttributeMetadata(),
-            "decimal" or "numeric" => new DecimalAttributeMetadata { Precision = 2 },
-            "money" or "currency" => new MoneyAttributeMetadata { Precision = 2 },
-            "float" or "double" or "real" => new DoubleAttributeMetadata { Precision = 2 },
+            "decimal" or "numeric" => new DecimalAttributeMetadata { Precision = Scale(t, c.Name, max: 10) },
+            "money" or "currency" => new MoneyAttributeMetadata { Precision = Scale(t, c.Name, max: 4) },
+            "float" or "double" or "real" => new DoubleAttributeMetadata { Precision = Scale(t, c.Name, max: 5) },
             "datetime" or "datetime2" or "date" => new DateTimeAttributeMetadata { Format = DateTimeFormat.DateAndTime },
-            "bit" or "bool" or "boolean" => BuildBoolean(),
+            "bit" or "bool" or "boolean" => BuildBooleanWithoutLabels(),
             _ => throw new InvalidOperationException($"DDL: 未対応の型 '{c.SqlType}'(列 {c.Name})。string/int/bigint/decimal/money/float/datetime/bit のみ対応。"),
         };
         a.SchemaName = c.Name;
         a.RequiredLevel = new AttributeRequiredLevelManagedProperty(AttributeRequiredLevel.None);
-        a.DisplayName = Label(c.Name);
         return a;
     }
 
-    private BooleanAttributeMetadata BuildBoolean() => new()
+    /// <summary>正規化済みの型(例 "decimal(10,2)")を、名前と引数に分ける。引数の "max" は -1。</summary>
+    public sealed record SqlTypeSpec(string Name, IReadOnlyList<int> Args);
+
+    private static readonly Regex TypePattern = new(
+        @"^(?<name>[a-z0-9]+)(\((?<args>[^)]*)\))?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    public static SqlTypeSpec ParseType(string sqlType)
     {
-        OptionSet = new BooleanOptionSetMetadata(
-            new OptionMetadata(Label("Yes"), 1), new OptionMetadata(Label("No"), 0)),
+        var m = TypePattern.Match(NormalizeType(sqlType));
+        if (!m.Success) return new SqlTypeSpec(NormalizeType(sqlType), System.Array.Empty<int>());
+        var args = new List<int>();
+        if (m.Groups["args"].Success)
+            foreach (var raw in m.Groups["args"].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (raw.Equals("max", StringComparison.OrdinalIgnoreCase)) args.Add(-1);
+                else if (int.TryParse(raw, out var n)) args.Add(n);
+                else throw new InvalidOperationException($"DDL: 型 '{sqlType}' の引数 '{raw}' を解釈できません。");
+            }
+        return new SqlTypeSpec(m.Groups["name"].Value.ToLowerInvariant(), args);
+    }
+
+    private const int DefaultStringLength = 200;
+    private const int MaxStringLength = 4000; // Dataverse の単一行テキストの上限
+
+    private static int StringLength(SqlTypeSpec t, string column)
+    {
+        if (t.Args.Count == 0) return DefaultStringLength;
+        var n = t.Args[0];
+        if (n == -1) return MaxStringLength;
+        if (n < 1 || n > MaxStringLength)
+            throw new InvalidOperationException($"DDL: 列 {column} の長さ {n} は範囲外です(1〜{MaxStringLength})。");
+        return n;
+    }
+
+    /// <summary>(p,s) の s(小数の桁)。引数が 1 つ(p だけ)なら 0、無ければ 2(従来の既定)。</summary>
+    private static int Scale(SqlTypeSpec t, string column, int max)
+    {
+        var s = t.Args.Count switch { 0 => 2, 1 => 0, _ => t.Args[1] };
+        if (s < 0 || s > max)
+            throw new InvalidOperationException($"DDL: 列 {column} の小数の桁 {s} は範囲外です(0〜{max})。");
+        return s;
+    }
+
+    private static BooleanAttributeMetadata BuildBooleanWithoutLabels() => new()
+    {
+        OptionSet = new BooleanOptionSetMetadata(new OptionMetadata(new Label(), 1), new OptionMetadata(new Label(), 0)),
     };
 
     private static bool IsStringType(string t)
-        => t.StartsWith("nvarchar") || t.StartsWith("varchar") || t.StartsWith("char")
-        || t is "string" or "text" or "nvarchar" or "varchar";
+        => ParseType(t).Name is "nvarchar" or "varchar" or "char" or "nchar" or "string" or "text";
 
     /// <summary>論理名の接頭辞(prefix_)を返す。無ければ null。</summary>
     private static string? PrefixOf(string table)
