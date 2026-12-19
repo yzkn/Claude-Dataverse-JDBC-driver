@@ -13,6 +13,7 @@
 - **Linux 版の配布物**: `dist/publish-linux.sh`（自己完結 single-file）と `dist/package-deb.sh`（.deb。`/opt/dataverse-gw` に配置し、コマンド `dataverse-gw` を用意）。
 
 ### 修正（Fixed）
+- **JDBC から DDL・パラメータの無い更新・`gateway_progress` が通らない**: Flight SQL の JDBC ドライバー（DBeaver など）は `Statement.execute` も準備文で送るが、準備文の更新の経路は INSERT/UPSERT・DELETE・TRUNCATE などしか扱わず、`CREATE TABLE` などが `only parameterized INSERT/UPSERT is supported for batch execution` で失敗していた。準備文の経路でも DDL を扱い、INSERT/UPSERT 以外はパラメータが無いときにアドホックの更新として実行する。`SELECT ... FROM gateway_progress` は、準備文の作成時に結果のスキーマを返す（空だとドライバーが更新文とみなしていた）。
 - **DDL の型の引数（`decimal(10,2)` など）を受け付ける**: `CREATE TABLE` / `ALTER TABLE ADD` で、`decimal(p,s)`・`numeric(p,s)`・`money(p,s)`・`float(p,s)` が「未対応の型」になっていたのを直した。小数の桁（s）を Dataverse の Precision に、`nvarchar(n)` の長さを MaxLength に反映する（従来は常に 200。`max` は 4000）。`CREATE TABLE` は、テーブルを作る前に全列の型を検証し、未対応・範囲外の型があれば何も作らずに失敗する（従来は、その列より前のテーブルと列が残った）。
 
 ## [1.1.0] - 2026-07-28

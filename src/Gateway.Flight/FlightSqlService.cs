@@ -384,10 +384,33 @@ public class FlightSqlService : FlightServer
                     return;
                 }
 
+                // DDL サブセット(4.2.1)。JDBC ドライバーは Statement.execute も準備文で送るため、ここでも扱う
+                var pddl = Gateway.Dataverse.DdlExecutor.TryParse(sql);
+                if (pddl is not null)
+                {
+                    while (await requestStream.MoveNext(context.CancellationToken)) { /* パラメータなし。空ストリームを消費 */ }
+                    _guard.EnsureWriteAllowed("DDL", pddl.Table, sess.AllowProductionWrites); // 本番環境ガード(3.1.2)
+                    var cols = _ddl.Execute(pddl);
+                    await responseStream.WriteAsync(new FlightPutResult(new DoPutUpdateResult { RecordCount = cols }.ToByteString()));
+                    return;
+                }
+
                 var cmd = PreparedInsertExecutor.TryParseWrite(sql);
                 if (cmd is null)
-                    throw new RpcException(new Status(StatusCode.Unimplemented,
-                        $"only parameterized INSERT/UPSERT is supported for batch execution. Got: {Truncate(sql)}"));
+                {
+                    // INSERT/UPSERT 以外(UPDATE など)は、パラメータが無いときだけアドホックの更新として実行する
+                    long paramRows = 0;
+                    while (await requestStream.MoveNext(context.CancellationToken))
+                        if (requestStream.Current.ColumnCount > 0) paramRows += requestStream.Current.Length;
+                    if (paramRows > 0)
+                        throw new RpcException(new Status(StatusCode.Unimplemented,
+                            $"only parameterized INSERT/UPSERT is supported for batch execution. Got: {Truncate(sql)}"));
+                    _guard.EnsureWriteAllowed("UPDATE", "(ad-hoc)", sess.AllowProductionWrites); // 本番環境ガード(3.1.2)
+                    _log.LogInformation("DoPut(prepared {Handle}): non-parameterized update: {Sql}", handle, Truncate(sql));
+                    var affected = ExecuteNonQuery(sql);
+                    await responseStream.WriteAsync(new FlightPutResult(new DoPutUpdateResult { RecordCount = affected }.ToByteString()));
+                    return;
+                }
 
                 // セッション既定を文単位ヒントに重ねる(ヒント優先。F-09)
                 cmd = cmd with { Options = sess.Effective(cmd.Options) };
@@ -485,7 +508,13 @@ public class FlightSqlService : FlightServer
                     PreparedStatementHandle = ByteString.CopyFromUtf8(handle),
                 };
 
-                if (ProducesResultSet(req.Query))
+                if (ProducesResultSet(req.Query) && IsProgressQuery(req.Query))
+                {
+                    // 進捗仮想テーブル(3.1.5)は Dataverse に無いので、スキーマをトラッカーから返す。
+                    // 空のままだと JDBC ドライバーが更新文とみなし、DoPut に来て失敗する
+                    result.DatasetSchema = SchemaSerializer.Serialize(BuildProgressBatch(System.Array.Empty<Gateway.Dataverse.ProgressTracker.Entry>()).Schema);
+                }
+                else if (ProducesResultSet(req.Query))
                 {
                     var datasetSchema = TryDescribeQuerySchema(req.Query);
                     if (datasetSchema is not null)
@@ -605,8 +634,7 @@ public class FlightSqlService : FlightServer
 
         // 進捗仮想テーブル(3.1.5): SELECT ... FROM gateway_progress をトラッカーのスナップショットで返す
         // (別接続からポーリングして進捗バー/残時間を表示する用途)。Sql4Cds に渡す前に横取り。
-        if (System.Text.RegularExpressions.Regex.IsMatch(sql, @"\bfrom\s+gateway_progress\b",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        if (IsProgressQuery(sql))
         {
             var (pschema, pbatch) = BuildProgressBatch(_progress.Snapshot());
             return new ActiveQuery { Handle = Guid.NewGuid().ToString("N"), Sql = sql, Reader = null, Schema = pschema, StaticBatches = new[] { pbatch } };
@@ -636,6 +664,11 @@ public class FlightSqlService : FlightServer
         _log.LogInformation("query started in {Ms} ms ({Fields} fields)", sw.ElapsedMilliseconds, reader.FieldCount);
         return new ActiveQuery { Handle = handle, Sql = sql, Connection = con, Command = cmd, Reader = reader, Schema = schema };
     }
+
+    /// <summary>進捗仮想テーブル gateway_progress への問い合わせか(3.1.5)。</summary>
+    public static bool IsProgressQuery(string sql)
+        => System.Text.RegularExpressions.Regex.IsMatch(sql, @"\bfrom\s+gateway_progress\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     private static bool ProducesResultSet(string sql)
     {
