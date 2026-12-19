@@ -46,9 +46,6 @@ public class FlightSqlService : FlightServer
     private Gateway.Dataverse.ProductionGuard _guard => Current.Guard;
     private Gateway.Dataverse.NameResolver _nameResolver => Current.NameResolver;
 
-    // ナビゲーターに見せる検証用テーブル(全件列挙は F-13)
-    private static readonly string[] PocTables = { "poc_gadget", "poc_widget", "account", "contact" };
-
     public FlightSqlService(
         ILogger<FlightSqlService> log,
         StatementRegistry registry,
@@ -303,6 +300,7 @@ public class FlightSqlService : FlightServer
                 {
                     _guard.EnsureWriteAllowed("DDL", ddl.Table, sess.AllowProductionWrites); // 本番環境ガード(3.1.2)
                     var cols = _ddl.Execute(ddl);
+                    Current.Tables.Invalidate(); // 作ったテーブルをナビゲーターに出す
                     await responseStream.WriteAsync(new FlightPutResult(new DoPutUpdateResult { RecordCount = cols }.ToByteString()));
                     return;
                 }
@@ -391,6 +389,7 @@ public class FlightSqlService : FlightServer
                     while (await requestStream.MoveNext(context.CancellationToken)) { /* パラメータなし。空ストリームを消費 */ }
                     _guard.EnsureWriteAllowed("DDL", pddl.Table, sess.AllowProductionWrites); // 本番環境ガード(3.1.2)
                     var cols = _ddl.Execute(pddl);
+                    Current.Tables.Invalidate(); // 作ったテーブルをナビゲーターに出す
                     await responseStream.WriteAsync(new FlightPutResult(new DoPutUpdateResult { RecordCount = cols }.ToByteString()));
                     return;
                 }
@@ -625,6 +624,7 @@ public class FlightSqlService : FlightServer
         {
             _guard.EnsureWriteAllowed("DDL", ddl.Table, sess.AllowProductionWrites); // 本番環境ガード(3.1.2)
             var cols = _ddl.Execute(ddl);
+            Current.Tables.Invalidate(); // 作ったテーブルをナビゲーターに出す
             return new ActiveQuery
             {
                 Handle = Guid.NewGuid().ToString("N"), Sql = sql, Reader = null,
@@ -699,7 +699,7 @@ public class FlightSqlService : FlightServer
     {
         var pattern = gt.HasTableNameFilterPattern ? gt.TableNameFilterPattern : null;
         var rows = new List<MetadataResults.TableRow>();
-        foreach (var table in PocTables)
+        foreach (var table in Current.Tables.ListTables())
         {
             if (!string.IsNullOrEmpty(pattern) && !LikeMatch(table, pattern)) continue;
             byte[]? schemaBytes = null;
@@ -732,11 +732,7 @@ public class FlightSqlService : FlightServer
         }
     }
 
-    private static bool LikeMatch(string value, string pattern)
-    {
-        var regex = "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace("%", ".*").Replace("_", ".") + "$";
-        return System.Text.RegularExpressions.Regex.IsMatch(value, regex, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    }
+    private static bool LikeMatch(string value, string pattern) => Gateway.Dataverse.TableCatalog.LikeMatch(value, pattern);
 
     private Schema? TryDescribeInsertParameters(string sql)
     {

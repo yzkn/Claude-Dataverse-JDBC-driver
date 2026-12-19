@@ -17,6 +17,7 @@ public sealed class DataverseContext : IDisposable
     public BulkDeleteExecutor BulkDelete { get; }
     public AssociateExecutor Associate { get; }
     public DdlExecutor Ddl { get; }
+    public TableCatalog Tables { get; }
 
     public DataverseContext(DataverseConnection connection, IConfiguration config,
         Gateway.Checkpoint.CheckpointStore? checkpoint, ILoggerFactory lf)
@@ -34,6 +35,7 @@ public sealed class DataverseContext : IDisposable
         BulkDelete = new BulkDeleteExecutor(connection, metadata, config, Guard, lf.CreateLogger<BulkDeleteExecutor>());
         Associate = new AssociateExecutor(connection, config, Guard, lf.CreateLogger<AssociateExecutor>());
         Ddl = new DdlExecutor(connection, metadata, lf.CreateLogger<DdlExecutor>());
+        Tables = new TableCatalog(connection, config, lf.CreateLogger<TableCatalog>());
     }
 
     public void Dispose() => Connection.Client.Dispose();
