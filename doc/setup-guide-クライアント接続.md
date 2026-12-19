@@ -258,6 +258,8 @@ DROP TABLE poc_widget2;
 | `Gateway:AllowProductionWrites` | false | 本番と判定された接続先への書き込みを起動時に許可（既定は書き込みブロック＝安全側） |
 | `Gateway:RequireToken` | false | プロセストークン必須化。**ネットワーク公開時は `true` 必須**（未設定なら起動拒否） |
 | `Gateway:IdleShutdownMinutes` | — | アイドル自動終了 |
+| `Gateway:TableFilter` | （全件） | ナビゲーター（GetTables）に出すテーブルの絞り込み。LIKE のパターン（`%`・`_`）をカンマかセミコロンで区切る。先頭が `!` なら除外。含める項目が無ければ全件から除外だけを当てる。例 `poc_%, account, contact`、`!msdyn_%, !adx_%`。全件（内部用を除く）は数百件になり、ナビゲーターが重くなることがある |
+| `Gateway:TableListCacheSeconds` | 300 | テーブルの一覧のキャッシュの秒数。0 = 失効なし。`CREATE TABLE` などの DDL のあとは自動で消す |
 | `Gateway:NameResolve:CacheTtlMinutes` | 0 | 名前→ID 辞書の TTL（分）。0=失効なし。>0 で長時間セッションの陳腐化（改名/削除）に自動対応（4.1.3） |
 | `Gateway:CheckpointDb` | %LOCALAPPDATA%\… | チェックポイント DB のパス |
 | `Gateway:Bind` | localhost | バインド先。`localhost`/`any`/`<IP>`。非 localhost はネットワーク公開（**TLS＋`RequireToken=true` 必須。未設定なら起動拒否**。4.2.2c） |

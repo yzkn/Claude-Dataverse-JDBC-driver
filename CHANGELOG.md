@@ -11,6 +11,7 @@
 ### 追加（Added）
 - **リリースの CI 化**: タグ `v<版数>` の push で GitHub Actions（`.github/workflows/release.yml`）が Windows（ZIP / MSI）・macOS（osx-arm64 / osx-x64 の tar.gz。macOS ランナーでビルド）・Linux（linux-x64 の tar.gz / .deb）を作り、各 `.sha256` とともに GitHub リリースに添付する。タグと `src/Directory.Build.props` の版数が一致しなければ失敗する。リリースノートは本ファイルの該当版の節。手順は [doc/リリース手順-CI.md](doc/リリース手順-CI.md)。
 - **Linux 版の配布物**: `dist/publish-linux.sh`（自己完結 single-file）と `dist/package-deb.sh`（.deb。`/opt/dataverse-gw` に配置し、コマンド `dataverse-gw` を用意）。
+- **ナビゲーターに全テーブルを出す**: GetTables（DBeaver などのナビゲーター・データ転送ウィザードの投入先）が `account`・`contact`・`poc_gadget`・`poc_widget` の 4 つに固定されていたのを、Dataverse の全テーブル（内部用を除く）の列挙に変えた。設定 `Gateway:TableFilter`（LIKE のパターンをカンマ区切り。先頭 `!` で除外。例 `poc_%, account, contact` / `!msdyn_%`）で絞れる。一覧は `Gateway:TableListCacheSeconds`（既定 300 秒。0 = 失効なし）の間キャッシュし、`CREATE TABLE` などの DDL のあとは消す。全件だと数百件になり、ナビゲーターが重くなることがあるので、必要に応じて絞る。
 
 ### 修正（Fixed）
 - **JDBC から DDL・パラメータの無い更新・`gateway_progress` が通らない**: Flight SQL の JDBC ドライバー（DBeaver など）は `Statement.execute` も準備文で送るが、準備文の更新の経路は INSERT/UPSERT・DELETE・TRUNCATE などしか扱わず、`CREATE TABLE` などが `only parameterized INSERT/UPSERT is supported for batch execution` で失敗していた。準備文の経路でも DDL を扱い、INSERT/UPSERT 以外はパラメータが無いときにアドホックの更新として実行する。`SELECT ... FROM gateway_progress` は、準備文の作成時に結果のスキーマを返す（空だとドライバーが更新文とみなしていた）。
