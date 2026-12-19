@@ -65,4 +65,44 @@ public class DdlParsingTests
     [InlineData("ALTER TABLE t DROP COLUMN c")] // DROP COLUMN 非対応(安全側)
     public void Non_ddl_or_unsupported_returns_null(string sql)
         => Assert.Null(DdlExecutor.TryParse(sql));
+
+    [Theory]
+    [InlineData("decimal(10,2)", "decimal", 10, 2)]
+    [InlineData("NUMERIC ( 18 , 4 )", "numeric", 18, 4)]
+    [InlineData("nvarchar(100)", "nvarchar", 100, null)]
+    [InlineData("nvarchar(max)", "nvarchar", -1, null)]
+    [InlineData("int", "int", null, null)]
+    public void ParseType_splits_name_and_args(string sqlType, string name, int? a1, int? a2)
+    {
+        var t = DdlExecutor.ParseType(sqlType);
+        Assert.Equal(name, t.Name);
+        Assert.Equal(new[] { a1, a2 }.Where(x => x.HasValue).Select(x => x!.Value), t.Args);
+    }
+
+    [Fact]
+    public void Decimal_with_precision_and_scale_is_accepted()
+    {
+        var a = DdlExecutor.CreateAttributeMetadata(new DdlExecutor.ColumnDef("poc_price", "decimal(10,2)", false));
+        var d = Assert.IsType<Microsoft.Xrm.Sdk.Metadata.DecimalAttributeMetadata>(a);
+        Assert.Equal(2, d.Precision); // Dataverse の Precision は小数の桁(s)
+        Assert.Equal("poc_price", d.SchemaName);
+    }
+
+    [Theory]
+    [InlineData("nvarchar(100)", 100)]
+    [InlineData("nvarchar", 200)]
+    [InlineData("nvarchar(max)", 4000)]
+    public void String_length_follows_type_argument(string sqlType, int expected)
+    {
+        var a = DdlExecutor.CreateAttributeMetadata(new DdlExecutor.ColumnDef("poc_note", sqlType, false));
+        Assert.Equal(expected, Assert.IsType<Microsoft.Xrm.Sdk.Metadata.StringAttributeMetadata>(a).MaxLength);
+    }
+
+    [Theory]
+    [InlineData("geography")]        // 未対応の型
+    [InlineData("decimal(10,11)")]   // 小数の桁が Dataverse の上限(10)を超える
+    [InlineData("nvarchar(5000)")]   // 長さが上限(4000)を超える
+    public void Unsupported_or_out_of_range_type_throws(string sqlType)
+        => Assert.Throws<InvalidOperationException>(
+            () => DdlExecutor.CreateAttributeMetadata(new DdlExecutor.ColumnDef("poc_x", sqlType, false)));
 }
