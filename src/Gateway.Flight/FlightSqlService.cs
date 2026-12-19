@@ -194,9 +194,12 @@ public class FlightSqlService : FlightServer
                 return Task.FromResult(ExecuteAsFlightInfo(request, sql, context.Peer));
             }
 
-            case CommandGetSqlInfo:
-                _log.LogInformation("GetFlightInfo: GetSqlInfo → 空応答");
-                return Task.FromResult(StaticResultAsFlightInfo(request, "GetSqlInfo", SqlInfoResult.Schema, SqlInfoResult.Empty()));
+            case CommandGetSqlInfo si:
+            {
+                var info = SqlInfoResult.Build(si.Info);
+                _log.LogInformation("GetFlightInfo: GetSqlInfo(求め {Req} 件)→ {Rows} 件", si.Info.Count, info.Length);
+                return Task.FromResult(StaticResultAsFlightInfo(request, "GetSqlInfo", SqlInfoResult.Schema, info));
+            }
 
             case CommandGetCatalogs:
                 return Task.FromResult(StaticResultAsFlightInfo(request, "GetCatalogs", MetadataResults.CatalogsSchema, MetadataResults.Catalogs()));
