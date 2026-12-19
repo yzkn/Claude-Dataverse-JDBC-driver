@@ -12,6 +12,9 @@
 - **リリースの CI 化**: タグ `v<版数>` の push で GitHub Actions（`.github/workflows/release.yml`）が Windows（ZIP / MSI）・macOS（osx-arm64 / osx-x64 の tar.gz。macOS ランナーでビルド）・Linux（linux-x64 の tar.gz / .deb）を作り、各 `.sha256` とともに GitHub リリースに添付する。タグと `src/Directory.Build.props` の版数が一致しなければ失敗する。リリースノートは本ファイルの該当版の節。手順は [doc/リリース手順-CI.md](doc/リリース手順-CI.md)。
 - **Linux 版の配布物**: `dist/publish-linux.sh`（自己完結 single-file）と `dist/package-deb.sh`（.deb。`/opt/dataverse-gw` に配置し、コマンド `dataverse-gw` を用意）。
 
+### 修正（Fixed）
+- **JDBC から DDL・パラメータの無い更新・`gateway_progress` が通らない**: Flight SQL の JDBC ドライバー（DBeaver など）は `Statement.execute` も準備文で送るが、準備文の更新の経路は INSERT/UPSERT・DELETE・TRUNCATE などしか扱わず、`CREATE TABLE` などが `only parameterized INSERT/UPSERT is supported for batch execution` で失敗していた。準備文の経路でも DDL を扱い、INSERT/UPSERT 以外はパラメータが無いときにアドホックの更新として実行する。`SELECT ... FROM gateway_progress` は、準備文の作成時に結果のスキーマを返す（空だとドライバーが更新文とみなしていた）。
+
 ## [1.1.0] - 2026-07-28
 
 2026-07-24 のセキュリティレビューの高深刻度指摘 H-1〜H-3 および中/低深刻度 M-1〜M-5・L-1〜L-3（全指摘）を是正。機能面の後方互換は維持（設定の追加のみ）。**SemVer: セキュリティ強化に伴う後方互換の変更のため MINOR bump（1.0.0 → 1.1.0）。**
