@@ -3,16 +3,24 @@
 # user PATH, and prints the environment variables the gateway needs.
 # ASCII-only.
 param(
-    [string]$Source = (Join-Path $PSScriptRoot '..\out\app')  # published app folder
+    # Published app folder. Default: '..\app' (layout of the release ZIP: app\ + install\),
+    # then '..\out\app' (layout of the repository: dist\install\ + dist\out\app\).
+    [string]$Source = ''
 )
 $ErrorActionPreference = 'Stop'
+
+if (-not $Source) {
+    $candidates = @((Join-Path $PSScriptRoot '..\app'), (Join-Path $PSScriptRoot '..\out\app'))
+    $Source = $candidates | Where-Object { Test-Path (Join-Path $_ 'DataverseGW.exe') } | Select-Object -First 1
+    if (-not $Source) { $Source = $candidates -join "' or '" }
+}
 
 $appName = 'DataverseGW'
 $target  = Join-Path $env:LOCALAPPDATA "Programs\$appName"
 $exeName = "$appName.exe"
 
 if (-not (Test-Path (Join-Path $Source $exeName))) {
-    throw "Published app not found under '$Source'. Run dist/publish.ps1 first."
+    throw "Published app not found under '$Source'. In the release ZIP, keep the app folder next to the install folder. In the repository, run dist/publish.ps1 first."
 }
 
 # Stop a running instance (port 32010 sidecar) before replacing files.
