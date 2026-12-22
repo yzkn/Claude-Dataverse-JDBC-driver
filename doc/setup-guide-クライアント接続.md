@@ -78,6 +78,21 @@ DBeaver は Arrow Flight SQL JDBC ドライバで接続します。
 4. **データ転送（一括投入）**: DBeaver の「データ転送」ウィザードで CSV/表→テーブルへ
    INSERT できます。転送はバッチ送信されるため大容量でも安定します。中断→再開は
    同一データ再送で自動再開します（チェックポイント F-11）。
+5. **日時の表示（タイムゾーン）**: ゲートウェイは日時を UTC の時刻（`timestamp[us, tz=UTC]`）で返しますが、
+   Arrow Flight SQL JDBC ドライバー（19.0.0 で確認）は、この値を JVM のタイムゾーンへ正しく直せず、
+   **JVM のオフセットの分だけずれて表示**されます（日本時間の PC では、UTC の時刻からさらに 9 時間引いた時刻に
+   `+0900` が付く）。値そのもの（ゲートウェイ・Dataverse）は正しく、ADBC（Python）では正しく受け取れます。
+   正しい時刻を表示するには、`dbeaver.ini` の `-vmargs` の下に次の 1 行を足して DBeaver を起動し直します
+   （表示は UTC になります。日本時間は 9 時間足して読みます）:
+
+```
+-Duser.timezone=UTC
+```
+
+> 確認（2026-12-22、DBeaver 26.3.0・ドライバー 19.0.0・Windows の日本時間）: Dataverse の作成日時が
+> UTC 08:51:04 の行は、既定では `2026-12-21 23:51:04 +0900` と表示され、上の 1 行を足すと
+> `2026-12-22 08:51:04 +0000` と表示された。ゲートウェイから日時をタイムゾーン無しで返しても、
+> ドライバーが同じようにオフセットを引くため直らない（ゲートウェイ側では回避できない）。
 
 ---
 
@@ -87,6 +102,7 @@ DBeaver は Arrow Flight SQL JDBC ドライバで接続します。
    `flight-sql-jdbc-driver-19.0.0.jar`、クラス `org.apache.arrow.driver.jdbc.ArrowFlightJdbcDriver` を設定。
 2. URL: `jdbc:arrow-flight-sql://localhost:32010/?useEncryption=false`
 3. VM options（`Help` → `Edit Custom VM Options`）に §2-3 と同じ `--add-opens` 一式を追記。
+   日時の表示がずれるときは、§2-5 の `-Duser.timezone=UTC` も追記（同じドライバーなので同じ現象が出る見込み。DataGrip では未確認）。
 
 ---
 
@@ -369,6 +385,7 @@ Arrow Flight SQL JDBC ドライバは、予約外の接続プロパティを gRP
 | 症状 | 対処 |
 |---|---|
 | DBeaver で `UnsupportedOperationException`（netty） | §2-3 の `--add-opens` を `dbeaver.ini` に追加 |
+| DBeaver で日時（`createdon` など）が 9 時間などずれて表示される | JDBC ドライバーのタイムゾーンの扱いによる。§2-5 の `-Duser.timezone=UTC` を `dbeaver.ini` に追加（表示は UTC） |
 | ADBC で `ResourceExhausted`（16MB 超） | `executemany` を 10 万行程度に分割 |
 | 起動直後に終了・`DATAVERSE_URL 未設定` | §1.2 の環境変数を設定 |
 | `FailedPrecondition`「接続先が指定されていません」 | 純 B2 モード（起動時 `DATAVERSE_URL` 未設定）で接続ヘッダ無し。§7.6 の `x-dataverse-*` ヘッダを供給するか、起動時 `DATAVERSE_URL` を設定 |
