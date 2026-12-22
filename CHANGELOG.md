@@ -18,6 +18,9 @@
 - **DDL の型の引数（`decimal(10,2)` など）を受け付ける**: `CREATE TABLE` / `ALTER TABLE ADD` で、`decimal(p,s)`・`numeric(p,s)`・`money(p,s)`・`float(p,s)` が「未対応の型」になっていたのを直した。小数の桁（s）を Dataverse の Precision に、`nvarchar(n)` の長さを MaxLength に反映する（従来は常に 200。`max` は 4000）。`CREATE TABLE` は、テーブルを作る前に全列の型を検証し、未対応・範囲外の型があれば何も作らずに失敗する（従来は、その列より前のテーブルと列が残った）。
 - **DBeaver のデータ転送が 1 行ずつになる（推測の原因への対処）**: GetSqlInfo が 0 行だったため、JDBC ドライバーの `supportsBatchUpdates()` などが偽になり、DBeaver が 1 行ずつ更新していた（`gateway_progress` に rows_done=1 のジョブが行の数だけ並ぶ）と見て、サーバー名・版数と、`SQL_BATCH_UPDATES_SUPPORTED`・`SQL_DDL_TABLE` などの最小限の値を返すようにした。効果は DBeaver での実地の確認が要る。
 
+### 既知の制約・運用条件（Known limitations）
+- **DBeaver などの JDBC で日時がずれて表示される**: Arrow Flight SQL JDBC ドライバー（19.0.0 で確認）が、ゲートウェイの返す UTC の日時（`timestamp[us, tz=UTC]`）を JVM のタイムゾーンへ正しく直せず、オフセットの分だけずれて表示される（日本時間の PC では、UTC からさらに 9 時間引いた時刻に `+0900` が付く）。値そのものは正しく、ADBC では正しく受け取れる。回避策は `dbeaver.ini` に `-Duser.timezone=UTC`（表示は UTC）。手順は [doc/setup-guide-クライアント接続.md](doc/setup-guide-クライアント接続.md) §2-5。
+
 ## [1.1.0] - 2026-07-28
 
 2026-07-24 のセキュリティレビューの高深刻度指摘 H-1〜H-3 および中/低深刻度 M-1〜M-5・L-1〜L-3（全指摘）を是正。機能面の後方互換は維持（設定の追加のみ）。**SemVer: セキュリティ強化に伴う後方互換の変更のため MINOR bump（1.0.0 → 1.1.0）。**
