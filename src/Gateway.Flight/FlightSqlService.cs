@@ -112,7 +112,7 @@ public class FlightSqlService : FlightServer
         {
             using var con = _connection.CreateSqlConnection();
             using var cmd = con.CreateCommand();
-            cmd.CommandText = countSql;
+            cmd.CommandText = SqlTimeRewriter.ToUtc(countSql);
             cmd.CommandTimeout = 120;
             return Convert.ToInt64(cmd.ExecuteScalar());
         }
@@ -646,7 +646,7 @@ public class FlightSqlService : FlightServer
         var sw = Stopwatch.StartNew();
         var con = _connection.CreateSqlConnection();
         var cmd = con.CreateCommand();
-        cmd.CommandText = sql;
+        cmd.CommandText = SqlTimeRewriter.ToUtc(sql);
         cmd.CommandTimeout = 600;
         var handle = Guid.NewGuid().ToString("N");
 
@@ -766,7 +766,7 @@ public class FlightSqlService : FlightServer
         {
             using var con = _connection.CreateSqlConnection();
             using var cmd = con.CreateCommand();
-            cmd.CommandText = sql;
+            cmd.CommandText = SqlTimeRewriter.ToUtc(sql);
             cmd.CommandTimeout = 120;
             using var reader = cmd.ExecuteReader(System.Data.CommandBehavior.SchemaOnly);
             if (reader.FieldCount == 0) return null;
@@ -784,7 +784,7 @@ public class FlightSqlService : FlightServer
         var sw = Stopwatch.StartNew();
         using var con = _connection.CreateSqlConnection();
         using var cmd = con.CreateCommand();
-        cmd.CommandText = sql;
+        cmd.CommandText = SqlTimeRewriter.ToUtc(sql);
         cmd.CommandTimeout = 600;
         var affected = cmd.ExecuteNonQuery();
         _log.LogInformation("update executed: {Affected} rows in {Ms} ms", affected, sw.ElapsedMilliseconds);
