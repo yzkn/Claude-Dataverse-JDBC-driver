@@ -231,6 +231,11 @@ dvload はコンソールに `n/N 行 (x%, r 行/秒, 残り約 s 秒)` を出�
 | 全削除 | `TRUNCATE TABLE <table>`（同上・全行） |
 | テーブル定義（DDL） | `CREATE TABLE <prefix_name> (<col> <type> [PRIMARY], ...)` / `ALTER TABLE <t> ADD <col> <type>` / `DROP TABLE <t>`（4.2.1） |
 
+> **日時は UTC**: 日時の列は UTC で読み書きし、結果も UTC（`timestamp[us, tz=UTC]`）で返します。
+> 現在時刻の関数 `GETDATE()`・`SYSDATETIME()`・`CURRENT_TIMESTAMP` は、ゲートウェイが `GETUTCDATE()`・`SYSUTCDATETIME()`
+> に置き換えて実行するので、UTC の現在時刻になります（`WHERE createdon > DATEADD(day, -1, GETDATE())` も UTC で比べる）。
+> 文字列・コメントの中は置き換えません。
+
 ### DDL サブセット（4.2.1・移行前スキーマ準備）
 Dataverse のメタデータ API で**カスタムテーブル/列を定義**する。論理名には**パブリッシャー接頭辞**（例 `poc_`）が必須。
 
